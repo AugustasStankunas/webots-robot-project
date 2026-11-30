@@ -1,0 +1,170 @@
+#VRML_SIM R2025a utf8
+# Robot fight arena (sumo style).
+#  - The ring ("dohyo") is a raised white disc with a black border.
+#  - A robot loses a round when it is pushed off the ring.
+#  - RED is a heavy, slow TANK with a front wedge; BLUE is a light, fast
+#    SCOUT with grippy tyres. Both are built from protos/Fighter.proto.
+#  - The REFEREE supervisor runs the match and broadcasts start/stop
+#    messages to both fighters over the radio (channel 1).
+
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackground.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/backgrounds/protos/TexturedBackgroundLight.proto"
+EXTERNPROTO "https://raw.githubusercontent.com/cyberbotics/webots/R2025a/projects/objects/floors/protos/Floor.proto"
+EXTERNPROTO "../protos/Fighter.proto"
+
+WorldInfo {
+  info [
+    "Robot fight: a tank and a scout try to push each other out of the ring."
+  ]
+  title "Robot Fight Arena"
+  basicTimeStep 16
+  contactProperties [
+    ContactProperties {
+      coulombFriction [
+        0.8
+      ]
+    }
+    ContactProperties {
+      material1 "grippy"
+      coulombFriction [
+        2.0
+      ]
+    }
+    ContactProperties {
+      material1 "slippery"
+      coulombFriction [
+        0.05
+      ]
+    }
+    ContactProperties {
+      material1 "slippery"
+      material2 "grippy"
+      coulombFriction [
+        0.05
+      ]
+    }
+  ]
+}
+Viewpoint {
+  orientation 0 1 0 0.75
+  position -1.7 0 1.6
+}
+TexturedBackground {
+}
+TexturedBackgroundLight {
+}
+Floor {
+  translation 0 0 -0.05
+  size 4 4
+}
+
+# ---------------------------------------------------------------- ring ----
+# Black border (outer disc). Top surface at z = 0.
+Solid {
+  translation 0 0 -0.025
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.02 0.02 0.02
+        roughness 1
+        metalness 0
+      }
+      geometry DEF RING_OUTER Cylinder {
+        height 0.05
+        radius 0.75
+        subdivision 64
+      }
+    }
+  ]
+  name "ring border"
+  boundingObject USE RING_OUTER
+}
+# White fighting surface (inner disc), 0.5 mm higher so ground sensors
+# see white in the middle and black near the edge.
+Solid {
+  translation 0 0 -0.0245
+  children [
+    Shape {
+      appearance PBRAppearance {
+        baseColor 0.95 0.95 0.95
+        roughness 1
+        metalness 0
+      }
+      geometry DEF RING_INNER Cylinder {
+        height 0.05
+        radius 0.7
+        subdivision 64
+      }
+    }
+  ]
+  name "ring surface"
+  boundingObject USE RING_INNER
+}
+
+# ------------------------------------------------------------- fighters ----
+# Both robots run the "fighter" controller. controllerArgs:
+#   --team <red|blue>  --strategy <fsm|subsumption|utility|manual|my_strategy>
+#   [--debug]  [--no-referee]
+# The body type (tank/scout) is read from the robot itself.
+
+# TANK: heavy (0.5 kg), slow (~0.15 m/s), strong motors, wedge in front.
+# Wins head-on: the wedge lifts the opponent so its wheels lose grip.
+DEF RED Fighter {
+  translation 0 -0.35 0
+  rotation 0 0 1 1.5708
+  name "red"
+  controllerArgs [
+    "--team"
+    "red"
+    "--strategy"
+    "fsm"
+  ]
+  body "tank"
+  color 0.85 0.05 0.05
+  bodyLength 0.12
+  bodyWidth 0.09
+  bodyHeight 0.05
+  bodyMass 0.5
+  wheelRadius 0.03
+  maxVelocity 5
+  maxTorque 0.2
+  wedge TRUE
+}
+
+# SCOUT: light (0.3 kg), fast (~0.5 m/s), very grippy tyres, agile.
+# Loses head-on (wedge), but can shove the tank sideways from its flank.
+DEF BLUE Fighter {
+  translation 0 0.35 0
+  rotation 0 0 1 -1.5708
+  name "blue"
+  controllerArgs [
+    "--team"
+    "blue"
+    "--strategy"
+    "utility"
+  ]
+  body "scout"
+  color 0.05 0.15 0.9
+  bodyLength 0.09
+  bodyWidth 0.07
+  bodyHeight 0.035
+  bodyMass 0.3
+  wheelRadius 0.02
+  maxVelocity 25
+  maxTorque 0.07
+  wheelMaterial "grippy"
+}
+
+# -------------------------------------------------------------- referee ----
+# Invisible supervisor robot that runs the match logic.
+Robot {
+  name "referee"
+  controller "referee"
+  supervisor TRUE
+  children [
+    Emitter {
+      name "emitter"
+      channel 1
+    }
+  ]
+}

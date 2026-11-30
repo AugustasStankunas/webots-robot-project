@@ -1,0 +1,306 @@
+#VRML_SIM R2025a utf8
+# template language: javascript
+# Parametric two-wheeled sumo robot used for both fighters.
+# The same PROTO builds a heavy, slow "tank" with a front wedge or a light,
+# fast "scout" - only the fields differ (see worlds/arena.wbt).
+#
+# Device names match the e-puck so the controller code stays the same:
+#   left/right wheel motor, left/right wheel sensor, ps0..ps7 (proximity),
+#   gs0..gs2 (front ground, gs0 = left), gs3 (rear ground), camera, accelerometer, gyro, receiver,
+#   led0..led7.
+# customData carries the geometry the controller needs for odometry.
+
+PROTO Fighter [
+  field SFVec3f    translation      0 0 0
+  field SFRotation rotation         0 0 1 0
+  field SFString   name             "fighter"
+  field SFString   controller       "fighter"
+  field MFString   controllerArgs   []
+  field SFString   body             "scout"    # passed to the controller
+  field SFColor    color            0 0 1      # opponent detects this colour
+  field SFFloat    bodyLength       0.09       # m, chassis along x (forward)
+  field SFFloat    bodyWidth        0.07       # m, chassis between the wheels
+  field SFFloat    bodyHeight       0.035      # m
+  field SFFloat    bodyMass         0.3        # kg
+  field SFFloat    wheelRadius      0.02       # m
+  field SFFloat    maxVelocity      25         # rad/s wheel speed limit
+  field SFFloat    maxTorque        0.04       # N*m per wheel
+  field SFString   wheelMaterial    "default"  # "grippy" for more traction
+  field SFBool     wedge            FALSE      # low front ramp (tank)
+  field SFColor    wedgeColor       1 0.8 0    # yellow: shows where the front is
+  field SFString   wedgeMaterial    "default"  # "slippery" = slides under easily
+  field SFInt32    receiverChannel  1
+]
+{
+%<
+  const L = fields.bodyLength.value;
+  const W = fields.bodyWidth.value;
+  const H = fields.bodyHeight.value;
+  const r = fields.wheelRadius.value;
+  const ww = 0.012;                 // wheel width
+  const clr = 0.005;                // chassis ground clearance
+  const zc = clr + H / 2;           // chassis centre height
+  const yw = W / 2 + ww / 2 + 0.001;
+  const e = 0.003;                  // sensors sit just outside the chassis
+  const zs = 0.032;                 // proximity sensor height (both robots)
+  const xSide = Math.max(r + 0.006, L / 4);
+  const zCam = clr + H - 0.008;
+  const rc = 0.006;                 // caster radius
+  // wedge: plate from the chassis front down to ~2 mm above the floor
+  const wl = 0.045;
+  const wTop = 0.027, wLow = 0.004;
+  const wAngle = Math.atan2(wTop - wLow, wl);
+  const wHyp = Math.hypot(wl, wTop - wLow);
+  const wWidth = W + 2 * ww + 0.004;
+  // proximity sensors: [name, x, y, yaw]
+  const ps = [
+    ['ps0',  L / 2 + e,     -W / 4,       -0.30],
+    ['ps1',  L / 2 - 0.004, -W / 2 - e,   -0.80],
+    ['ps2',  xSide,         -W / 2 - e,   -1.5708],
+    ['ps3', -L / 2 - e,     -W / 4,       -2.64],
+    ['ps4', -L / 2 - e,      W / 4,        2.64],
+    ['ps5',  xSide,          W / 2 + e,    1.5708],
+    ['ps6',  L / 2 - 0.004,  W / 2 + e,    0.80],
+    ['ps7',  L / 2 + e,      W / 4,        0.30],
+  ];
+  // ground sensors: [name, y, x]; gs0..gs2 at the front, gs3 at the back
+  const gs = [['gs0', W / 3, L / 2 - 0.008], ['gs1', 0, L / 2 - 0.008],
+              ['gs2', -W / 3, L / 2 - 0.008], ['gs3', 0, -L / 2 + 0.008]];
+>%
+Robot {
+  translation IS translation
+  rotation IS rotation
+  name IS name
+  controller IS controller
+  controllerArgs IS controllerArgs
+  customData "%<= 'body=' + fields.body.value + ' wheelRadius=' + r + ' axle=' + (2 * yw).toFixed(4) >%"
+  children [
+    # ---------------------------------------------------------- chassis
+    Pose {
+      translation 0 0 %<= zc >%
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor IS color
+            roughness 0.6
+            metalness 0
+          }
+          geometry Box {
+            size %<= L >% %<= W >% %<= H >%
+          }
+        }
+      ]
+    }
+    # ----------------------------------------------------------- wheels
+%< for (const [side, y] of [['left', yw], ['right', -yw]]) { >%
+    HingeJoint {
+      jointParameters HingeJointParameters {
+        axis 0 1 0
+        anchor 0 %<= y >% %<= r >%
+      }
+      device [
+        RotationalMotor {
+          name "%<= side >% wheel motor"
+          maxVelocity IS maxVelocity
+          maxTorque IS maxTorque
+        }
+        PositionSensor {
+          name "%<= side >% wheel sensor"
+        }
+      ]
+      endPoint Solid {
+        translation 0 %<= y >% %<= r >%
+        children [
+          Pose {
+            rotation 1 0 0 1.5708
+            children [
+              Shape {
+                appearance PBRAppearance {
+                  baseColor 0.1 0.1 0.1
+                  roughness 1
+                  metalness 0
+                }
+                geometry Cylinder {
+                  height %<= ww >%
+                  radius %<= r >%
+                  subdivision 24
+                }
+              }
+            ]
+          }
+        ]
+        name "%<= side >% wheel"
+        contactMaterial IS wheelMaterial
+        boundingObject Pose {
+          rotation 1 0 0 1.5708
+          children [
+            Cylinder {
+              height %<= ww >%
+              radius %<= r >%
+              subdivision 24
+            }
+          ]
+        }
+        physics Physics {
+          density -1
+          mass 0.02
+        }
+      }
+    }
+%< } >%
+    # ------------------------------------------- low-friction casters
+%< for (const [cname, cx] of [['front caster', L / 2 - 0.012], ['back caster', -L / 2 + 0.012]]) { >%
+    Solid {
+      translation %<= cx >% 0 %<= rc + 0.0005 >%
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor 0.6 0.6 0.6
+            roughness 0.2
+            metalness 1
+          }
+          geometry Sphere {
+            radius %<= rc >%
+          }
+        }
+      ]
+      name "%<= cname >%"
+      contactMaterial "slippery"
+      boundingObject Sphere {
+        radius %<= rc >%
+      }
+    }
+%< } >%
+%< if (fields.wedge.value) { >%
+    # ----------------------------------------------------------- wedge
+    Solid {
+      translation %<= L / 2 + wl / 2 >% 0 %<= (wTop + wLow) / 2 >%
+      rotation 0 1 0 %<= wAngle >%
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor IS wedgeColor
+            roughness 0.5
+            metalness 0
+          }
+          geometry Box {
+            size %<= wHyp >% %<= wWidth >% 0.003
+          }
+        }
+      ]
+      name "wedge"
+      contactMaterial IS wedgeMaterial
+      boundingObject Box {
+        size %<= wHyp >% %<= wWidth >% 0.003
+      }
+    }
+%< } >%
+    # ---------------------------------------------- proximity sensors
+%< for (const [n, x, y, yaw] of ps) { >%
+    Pose {
+      translation %<= x >% %<= y >% %<= zs >%
+      rotation 0 0 1 %<= yaw >%
+      children [
+        DistanceSensor {
+          # tilted 3 deg up so the floor is not seen when the robot pitches
+          rotation 0 1 0 -0.05
+          name "%<= n >%"
+          type "generic"
+          lookupTable [
+            0     1000 0
+            0.02  850  0.01
+            0.20  0    0
+          ]
+        }
+      ]
+    }
+%< } >%
+    # ------------------------------------------------- ground sensors
+%< for (const [n, y, x] of gs) { >%
+    DistanceSensor {
+      translation %<= x >% %<= y >% 0.012
+      rotation 0 1 0 1.5708
+      name "%<= n >%"
+      type "infra-red"
+      # nearly flat up to 4 cm so pitching while accelerating does not look
+      # like the black border; the value mostly depends on floor colour
+      lookupTable [
+        0     1000 0.002
+        0.04  950  0.002
+        0.06  0    0
+      ]
+    }
+%< } >%
+    # --------------------------------------------------------- camera
+    Camera {
+      translation %<= L / 2 + 0.001 >% 0 %<= zCam >%
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor 0 0 0
+            roughness 0.4
+            metalness 0
+          }
+          geometry Box {
+            size 0.004 0.01 0.008
+          }
+        }
+      ]
+      name "camera"
+      fieldOfView 1.0
+      width 64
+      height 32
+      near 0.005
+    }
+    # ------------------------------------------ inertial + radio + LEDs
+    Accelerometer {
+      translation 0 0 %<= zc >%
+      name "accelerometer"
+    }
+    Gyro {
+      translation 0 0 %<= zc >%
+      name "gyro"
+    }
+    Receiver {
+      name "receiver"
+      channel IS receiverChannel
+    }
+%< for (let i = 0; i < 8; i++) { >%
+    LED {
+      translation %<= -L / 2 + 0.01 + i * (L - 0.02) / 7 >% 0 %<= clr + H + 0.002 >%
+      children [
+        Shape {
+          appearance PBRAppearance {
+            baseColor 0.2 0.2 0.2
+            roughness 1
+            metalness 0
+          }
+          geometry Sphere {
+            radius 0.004
+          }
+        }
+      ]
+      name "led%<= i >%"
+      color [
+        1 0.8 0
+      ]
+    }
+%< } >%
+  ]
+  boundingObject Pose {
+    translation 0 0 %<= zc >%
+    children [
+      Box {
+        size %<= L >% %<= W >% %<= H >%
+      }
+    ]
+  }
+  physics Physics {
+    density -1
+    mass IS bodyMass
+    centerOfMass [
+      0 0 %<= clr + H * 0.25 >%
+    ]
+  }
+}
+}
